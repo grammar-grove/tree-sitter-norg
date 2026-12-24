@@ -193,6 +193,7 @@ typedef struct
     size_t parsed_chars;
     bool active_modifiers[MODIFIER_COUNT];
     uint8_t modifier_run;
+    uint16_t openers;
 } Scanner;
 
 #define EMIT(s, tok)                                         \
@@ -334,11 +335,16 @@ static bool match_keyword(Scanner* s, const char* str)
 static void reset_active_modifiers(Scanner* s)
 {
     memset(s->active_modifiers, 0, sizeof(s->active_modifiers));
+    s->openers = 0;
 }
+
+// The parser can keep a second reading open for every opening modifier and compares the whole trees to choose, which
+// is quadratic. Past this many in one paragraph, further ones are text.
+#define MAX_PARAGRAPH_OPENERS 500
 
 static bool can_open_modifier(const Scanner* s)
 {
-    return !s->active_modifiers[MODIFIER_INDEX(VERBATIM_OPEN)] &&
+    return s->openers < MAX_PARAGRAPH_OPENERS && !s->active_modifiers[MODIFIER_INDEX(VERBATIM_OPEN)] &&
            !s->active_modifiers[MODIFIER_INDEX(INLINE_MATH_OPEN)] &&
            !s->active_modifiers[MODIFIER_INDEX(INLINE_MACRO_OPEN)];
 }
@@ -1040,6 +1046,7 @@ static bool check_attached(Scanner* s)
             can_open_modifier(s))
         {
             s->active_modifiers[MODIFIER_INDEX(mod)] = true;
+            ++s->openers;
             EMIT(s, mod);
         }
     }
@@ -1564,7 +1571,7 @@ bool tree_sitter_norg_external_scanner_scan(void* payload,
 
 // last_token, tag_level (2 bytes), tag_context, in_link_location, modifier_run, at_escaped_newline, in_tag_parameters,
 // block, heading_level, current, previous, modifiers
-#define STATE_SIZE (10 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
+#define STATE_SIZE (10 + 2 * sizeof(int32_t) + MODIFIER_COUNT + sizeof(uint16_t))
 _Static_assert(STATE_SIZE <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE, "scanner state too large");
 
 unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer)
@@ -1584,6 +1591,7 @@ unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer
     buffer[9] = (char)s->heading_level;
     memcpy(buffer + 10, &s->current, sizeof(int32_t));
     memcpy(buffer + 10 + sizeof(int32_t), &s->previous, sizeof(int32_t));
+    memcpy(buffer + 10 + 2 * sizeof(int32_t) + MODIFIER_COUNT, &s->openers, sizeof(uint16_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
         buffer[10 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
@@ -1625,6 +1633,7 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
     s->heading_level = (uint8_t)buffer[9];
     memcpy(&s->current, buffer + 10, sizeof(int32_t));
     memcpy(&s->previous, buffer + 10 + sizeof(int32_t), sizeof(int32_t));
+    memcpy(&s->openers, buffer + 10 + 2 * sizeof(int32_t) + MODIFIER_COUNT, sizeof(uint16_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
         s->active_modifiers[i] = buffer[10 + 2 * sizeof(int32_t) + i];

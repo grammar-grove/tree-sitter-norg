@@ -16,8 +16,7 @@ merged in by hand; the [polyrepo](https://github.com/grammar-grove/polyrepo) rec
   children: nesting them takes more parse actions than the parser generator allows (65535).
 - Whether a bracket opens a link or attribute is decided by looking for its closer within 1024 characters of the same
   paragraph. A longer one, or brackets nested four deep, parse as text.
-- Thousands of repetitions of some mixtures of unclosed modifiers and verbatim text (such as ``*`}``) parse in
-  quadratic time, because every reading stays open until the end of the paragraph.
+- Attached modifiers after the 500th opening one in a paragraph parse as text, which keeps parse time linear.
 - Invalid Norg is reported as an error: an unclosed ranged, verbatim or macro tag, a malformed file location and a
   strong carryover tag written after a weak one.
 
