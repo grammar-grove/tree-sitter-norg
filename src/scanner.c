@@ -170,6 +170,7 @@ typedef struct
     enum TokenType last_token;
     size_t parsed_chars;
     bool active_modifiers[MODIFIER_COUNT];
+    uint8_t modifier_run;
 } Scanner;
 
 #define EMIT(s, tok)                                         \
@@ -769,6 +770,9 @@ static bool check_link_location(Scanner* s)
     }
 }
 
+// Each modifier opens and closes at most once, so a longer unbroken run of modifier characters cannot all be markup.
+#define MAX_MODIFIER_RUN (2 * MODIFIER_COUNT)
+
 static bool check_attached(Scanner* s)
 {
     TSLexer* lexer = s->lexer;
@@ -819,6 +823,16 @@ static bool check_attached(Scanner* s)
         return false;
 
     int32_t mod_char = lexer->lookahead;
+
+    s->modifier_run = is_attached_modifier_char(s->current) ? s->modifier_run + 1 : 0;
+    if (s->modifier_run >= MAX_MODIFIER_RUN)
+    {
+        // The parser keeps every reading of each modifier alive, which is cubic over a long run.
+        do
+            advance(s);
+        while (is_attached_modifier_char(lexer->lookahead));
+        EMIT(s, WORD);
+    }
 
     if (iswspace(s->current) ||
         (iswpunct(s->current) && s->last_token != FREE_FORM_MODIFIER_CLOSE) || !s->current)
@@ -927,6 +941,9 @@ static bool scan_punctuation(Scanner* s)
 
     case '{':
         advance(s);
+        // Only the last of consecutive braces can open a link. An error per brace is quadratic to recover from.
+        if (lexer->lookahead == '{')
+            EMIT(s, WORD);
         if (!iswspace(lexer->lookahead))
         {
             s->in_link_location = true;
@@ -1193,8 +1210,8 @@ bool tree_sitter_norg_external_scanner_scan(void* payload,
     return scanner_scan(s, valid_symbols);
 }
 
-// last_token, tag_level (2 bytes), tag_context, in_link_location, current, previous, modifiers
-#define STATE_SIZE (5 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
+// last_token, tag_level (2 bytes), tag_context, in_link_location, modifier_run, current, previous, modifiers
+#define STATE_SIZE (6 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
 _Static_assert(STATE_SIZE <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE, "scanner state too large");
 
 unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer)
@@ -1207,11 +1224,12 @@ unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer
     buffer[2] = (char)(level >> 8);
     buffer[3] = (char)s->tag_context;
     buffer[4] = (char)s->in_link_location;
-    memcpy(buffer + 5, &s->current, sizeof(int32_t));
-    memcpy(buffer + 5 + sizeof(int32_t), &s->previous, sizeof(int32_t));
+    buffer[5] = (char)s->modifier_run;
+    memcpy(buffer + 6, &s->current, sizeof(int32_t));
+    memcpy(buffer + 6 + sizeof(int32_t), &s->previous, sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        buffer[5 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
+        buffer[6 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
 
     return STATE_SIZE;
 }
@@ -1229,6 +1247,7 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
     s->current = 0;
     s->previous = 0;
     s->parsed_chars = 0;
+    s->modifier_run = 0;
     reset_active_modifiers(s);
 
     if (length != STATE_SIZE)
@@ -1238,9 +1257,10 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
     s->tag_level = (size_t)(unsigned char)buffer[1] | ((size_t)(unsigned char)buffer[2] << 8);
     s->tag_context = (enum TagType)buffer[3];
     s->in_link_location = (bool)buffer[4];
-    memcpy(&s->current, buffer + 5, sizeof(int32_t));
-    memcpy(&s->previous, buffer + 5 + sizeof(int32_t), sizeof(int32_t));
+    s->modifier_run = (uint8_t)buffer[5];
+    memcpy(&s->current, buffer + 6, sizeof(int32_t));
+    memcpy(&s->previous, buffer + 6 + sizeof(int32_t), sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        s->active_modifiers[i] = buffer[5 + 2 * sizeof(int32_t) + i];
+        s->active_modifiers[i] = buffer[6 + 2 * sizeof(int32_t) + i];
 }

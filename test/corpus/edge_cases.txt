@@ -138,3 +138,32 @@ Closing modifier of links/inline link anchors right after a detached modifier sh
   (heading1
     (heading1_prefix)
     (paragraph_segment)))
+
+================================================================================
+Consecutive opening braces are words
+================================================================================
+
+{{ name }}
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment)))
+
+================================================================================
+A long run of modifier characters is text
+================================================================================
+
+*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/*/
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment
+      (bold
+        (italic)
+        (bold
+          (italic)
+          (bold))))))
