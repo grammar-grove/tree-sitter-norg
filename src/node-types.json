@@ -4886,10 +4886,6 @@
     "named": false
   },
   {
-    "type": "_lowercase",
-    "named": false
-  },
-  {
     "type": "_name",
     "named": false
   },
@@ -4919,10 +4915,6 @@
   },
   {
     "type": "_uppercase",
-    "named": false
-  },
-  {
-    "type": "_word",
     "named": false
   },
   {

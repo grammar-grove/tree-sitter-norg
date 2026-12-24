@@ -1,0 +1,8 @@
+* Getting started
+%x^ definition.section%
+  Install the pack.
+** Usage
+%x ^ definition.section%
+   Set the key.
+*** Configuration
+%x  ^ definition.section%

@@ -29,9 +29,6 @@ Basic Links
 {file:///dev/null}
 {/ external_file.txt}
 {@ Tue 3rd November 2022 8:30 GMT}
-{:norg_file:/ external_file.txt}
-{:norg_file:@ Tue 3rd November 2022 8:30 GMT}
-{:norg_file:https://github.com/}
 --------------------------------------------------------------------------------
 
 (document
@@ -185,16 +182,7 @@ Basic Links
       (link
         (link_location
           type: (link_target_timestamp)
-          text: (paragraph))))
-    (ERROR
-      (link_file_text))
-    (paragraph_segment)
-    (ERROR
-      (link_file_text))
-    (paragraph_segment)
-    (ERROR
-      (link_file_text))
-    (paragraph_segment)))
+          text: (paragraph))))))
 
 ================================================================================
 Links with text
@@ -227,9 +215,6 @@ Links with text
 {file:///dev/null}[custom text]
 {/ external_file.txt}[custom text]
 {@ Tue 3rd November 2022 8:30 GMT}[custom text]
-{:norg_file:/ external_file.txt}[custom text]
-{:norg_file:@ Tue 3rd November 2022 8:30 GMT}
-{:norg_file:https://github.com/}[custom text]
 --------------------------------------------------------------------------------
 
 (document
@@ -439,21 +424,6 @@ Links with text
           type: (link_target_timestamp)
           text: (paragraph))
         (link_description
-          text: (paragraph))))
-    (ERROR
-      (link_file_text))
-    (paragraph_segment
-      (anchor_declaration
-        (link_description
-          text: (paragraph))))
-    (ERROR
-      (link_file_text))
-    (paragraph_segment)
-    (ERROR
-      (link_file_text))
-    (paragraph_segment
-      (anchor_declaration
-        (link_description
           text: (paragraph))))))
 
 ================================================================================
@@ -504,9 +474,6 @@ Anchors
 [timestamp]{@ Tue 3rd November 2022 8:30 GMT}
 [url anchor]{https://github.com/}
 [file anchor]{file:///dev/null}
-[invalid external with file anchor]{:file:/ external_file.txt}
-[invalid timestamp with file anchor]{:file:@ Tue 3rd November 2022 8:30 GMT}
-[invalid url with file anchor]{:file:https://github.com/}
 --------------------------------------------------------------------------------
 
 (document
@@ -781,25 +748,7 @@ Anchors
           text: (paragraph))
         (link_location
           type: (link_target_url)
-          text: (paragraph))))
-    (paragraph_segment
-      (anchor_declaration
-        (link_description
-          text: (paragraph)))
-      (ERROR
-        (link_file_text)))
-    (paragraph_segment
-      (anchor_declaration
-        (link_description
-          text: (paragraph)))
-      (ERROR
-        (link_file_text)))
-    (paragraph_segment
-      (anchor_declaration
-        (link_description
-          text: (paragraph)))
-      (ERROR
-        (link_file_text)))))
+          text: (paragraph))))))
 
 ================================================================================
 Verbatim links
@@ -943,3 +892,21 @@ Scoped links
           (link_target_scope)
           (link_target_heading2)
           (paragraph))))))
+
+================================================================================
+Links combining a file with an external file, timestamp or URL are invalid
+:error
+================================================================================
+{:norg_file:/ external_file.txt}
+{:norg_file:@ Tue 3rd November 2022 8:30 GMT}
+{:norg_file:https://github.com/}
+{:norg_file:/ external_file.txt}[custom text]
+{:norg_file:@ Tue 3rd November 2022 8:30 GMT}
+{:norg_file:https://github.com/}[custom text]
+[invalid external with file anchor]{:file:/ external_file.txt}
+[invalid timestamp with file anchor]{:file:@ Tue 3rd November 2022 8:30 GMT}
+[invalid url with file anchor]{:file:https://github.com/}
+
+--------------------------------------------------------------------------------
+
+

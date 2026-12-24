@@ -6,15 +6,15 @@
       "camelcase": "Norg",
       "title": "Norg",
       "scope": "source.norg",
-      "file-types": [
-        "norg"
-      ],
+      "file-types": ["norg"],
       "injection-regex": "^norg$",
-      "class-name": "TreeSitterNorg"
+      "class-name": "TreeSitterNorg",
+      "path": ".",
+      "tags": "queries/tags.scm"
     }
   ],
   "metadata": {
-    "version": "0.1.0",
+    "version": "0.3.0",
     "license": "MIT",
     "description": "Norg grammar for tree-sitter",
     "authors": [
@@ -30,16 +30,7 @@
       }
     ],
     "links": {
-      "repository": "https://github.com/nvim-neorg/tree-sitter-norg"
+      "repository": "https://github.com/grammar-grove/tree-sitter-norg"
     }
-  },
-  "bindings": {
-    "c": true,
-    "go": true,
-    "node": true,
-    "python": true,
-    "rust": true,
-    "swift": true,
-    "zig": false
   }
 }

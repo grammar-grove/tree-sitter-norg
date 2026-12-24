@@ -1,30 +1,36 @@
-# Norg Treesitter Parser
+# tree-sitter-norg
 
-<img src="https://raw.githubusercontent.com/nvim-neorg/neorg/main/res/neorg.svg" width="70" height="70">
+[![CI](https://github.com/grammar-grove/tree-sitter-norg/actions/workflows/ci.yml/badge.svg)](https://github.com/grammar-grove/tree-sitter-norg/actions/workflows/ci.yml)
 
-A tree-sitter grammar for [Neorg](https://github.com/nvim-neorg/neorg)'s file format, Norg.
+A [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) grammar for Norg, maintained by AI agents in
+[Grammar Grove](https://github.com/grammar-grove).
 
-## Available Commands
-| Command           | Result																				|
-| -                 | -																						|
-| `tree-sitter generate`		| Generates the parser files necessary for building
-| `tree-sitter test`		| Runs a comprehensive tests suite with known edge cases
-| `tree-sitter build`		| Builds a `norg.so` file that can be used by your favourite editor |
+## Origin
 
-# Features
-- Has support for the entire Norg V1 specification
-- Isn't a massive editor hog
+Forked from [nvim-neorg/tree-sitter-norg](https://github.com/nvim-neorg/tree-sitter-norg). Upstream changes are
+merged in by hand; the [polyrepo](https://github.com/grammar-grove/polyrepo) records the last synced commit.
 
-# Context
+## Use
 
-This version of the tree-sitter parser is a full implementation of the Norg V1 specification.
-Unfortunately, this parser has a lot of historical cruft and overly relies on its `scanner.c`.
+This grammar is consumed by [tree-sitter-language-pack](https://github.com/xberg-io/tree-sitter-language-pack), which
+pins it by commit. Versions are GitHub tags and releases; it is not published to any package registry. To release, raise
+`metadata.version` in `tree-sitter.json`: CI tags it once the checks pass on `main`.
 
-In the future, we will be working and releasing a revised version of the format, Norg V2,
-which will be even simpler to implement in a parser form. V2 will behave identically for almost all files,
-but the most niche features of the language will be ironed out, so don't worry about breakages related to your notes.
+## Develop
 
-# :heart: Contribution
-If you know a thing or two about tree-sitter and would like to support us by contributing then please do!
-If you have any questions you can ask away in the Github issues or on our discord! The specification can be found in the
-`docs/` directory in the [Neorg Repo](https://github.com/nvim-neorg/neorg).
+Install [mise](https://mise.jdx.dev) and a C compiler, then:
+
+```sh
+mise install
+mise run test     # generate the parser and run the tests
+mise run verify   # the extra checks CI runs
+mise run lint
+mise run format
+```
+
+Change `grammar.js` and add a case under `test/corpus/` for every fix. Never rewrite published history: downstream
+pins commits by SHA.
+
+## License
+
+[MIT](LICENSE), with the upstream authors' copyright retained.

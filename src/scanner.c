@@ -3,6 +3,7 @@
 #include <string.h>
 #include <wctype.h>
 
+#include "tree_sitter/alloc.h"
 #include "tree_sitter/parser.h"
 
 enum TokenType
@@ -1173,14 +1174,14 @@ static bool scanner_scan(Scanner* s, const bool* valid_symbols)
 
 void* tree_sitter_norg_external_scanner_create(void)
 {
-    Scanner* s = (Scanner*)calloc(1, sizeof(Scanner));
+    Scanner* s = (Scanner*)ts_calloc(1, sizeof(Scanner));
     s->tag_context = TAG_NONE;
     return s;
 }
 
 void tree_sitter_norg_external_scanner_destroy(void* payload)
 {
-    free(payload);
+    ts_free(payload);
 }
 
 bool tree_sitter_norg_external_scanner_scan(void* payload,
@@ -1192,23 +1193,27 @@ bool tree_sitter_norg_external_scanner_scan(void* payload,
     return scanner_scan(s, valid_symbols);
 }
 
+// last_token, tag_level (2 bytes), tag_context, in_link_location, current, previous, modifiers
+#define STATE_SIZE (5 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
+_Static_assert(STATE_SIZE <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE, "scanner state too large");
+
 unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer)
 {
     Scanner* s = (Scanner*)payload;
-
-    if (8 + MODIFIER_COUNT >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE)
-        return 0;
+    size_t level = s->tag_level < UINT16_MAX ? s->tag_level : UINT16_MAX;
 
     buffer[0] = (char)s->last_token;
-    buffer[1] = (char)s->tag_level;
-    buffer[2] = (char)s->tag_context;
-    buffer[3] = (char)s->in_link_location;
-    memcpy(buffer + 4, &s->current, 4);
+    buffer[1] = (char)(level & 0xff);
+    buffer[2] = (char)(level >> 8);
+    buffer[3] = (char)s->tag_context;
+    buffer[4] = (char)s->in_link_location;
+    memcpy(buffer + 5, &s->current, sizeof(int32_t));
+    memcpy(buffer + 5 + sizeof(int32_t), &s->previous, sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        buffer[8 + i] = s->active_modifiers[i];
+        buffer[5 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
 
-    return 8 + MODIFIER_COUNT;
+    return STATE_SIZE;
 }
 
 void tree_sitter_norg_external_scanner_deserialize(void* payload,
@@ -1217,23 +1222,25 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
 {
     Scanner* s = (Scanner*)payload;
 
-    if (length == 0)
-    {
-        s->tag_level = 0;
-        s->tag_context = TAG_NONE;
-        s->in_link_location = false;
-        s->last_token = NONE;
-        s->current = 0;
-        memset(s->active_modifiers, 0, sizeof(s->active_modifiers));
-        return;
-    }
+    s->last_token = NONE;
+    s->tag_level = 0;
+    s->tag_context = TAG_NONE;
+    s->in_link_location = false;
+    s->current = 0;
+    s->previous = 0;
+    s->parsed_chars = 0;
+    reset_active_modifiers(s);
 
-    s->last_token = (enum TokenType)buffer[0];
-    s->tag_level = (size_t)(unsigned char)buffer[1];
-    s->tag_context = (enum TagType)buffer[2];
-    s->in_link_location = (bool)buffer[3];
-    memcpy(&s->current, buffer + 4, 4);
+    if (length != STATE_SIZE)
+        return;
+
+    s->last_token = (enum TokenType)(unsigned char)buffer[0];
+    s->tag_level = (size_t)(unsigned char)buffer[1] | ((size_t)(unsigned char)buffer[2] << 8);
+    s->tag_context = (enum TagType)buffer[3];
+    s->in_link_location = (bool)buffer[4];
+    memcpy(&s->current, buffer + 5, sizeof(int32_t));
+    memcpy(&s->previous, buffer + 5 + sizeof(int32_t), sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        s->active_modifiers[i] = buffer[8 + i];
+        s->active_modifiers[i] = buffer[5 + 2 * sizeof(int32_t) + i];
 }
