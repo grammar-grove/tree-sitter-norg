@@ -30,6 +30,8 @@ enum TokenType
     TODO_ITEM_URGENT,
     TODO_ITEM_UNCERTAIN,
     TODO_ITEM_RECURRING,
+    DUE_DATE,
+    START_DATE,
 
     HEADING1,
     HEADING2,
@@ -144,6 +146,9 @@ enum TokenType
 
     SLIDE,
     INDENT_SEGMENT,
+
+    DANGLING_STRONG_CARRYOVER,
+    DANGLING_WEAK_CARRYOVER,
 };
 
 enum TagType
@@ -159,11 +164,28 @@ enum TagType
 #define MODIFIER_INDEX(tok) (((tok) - BOLD_OPEN) / 2)
 #define MODIFIER_COUNT (MODIFIER_INDEX(INLINE_MACRO_OPEN) + 1)
 
+// The kind of block the last line belongs to. The parser stays in such a block over a weak carryover, so the carryover
+// applies only to an element of the same kind.
+enum Block
+{
+    NO_BLOCK,
+    PARAGRAPH,
+    LIST,
+    QUOTE,
+    // After a line that closes a range: the parser may still be inside what holds it.
+    CLOSED,
+};
+
 typedef struct
 {
     TSLexer* lexer;
     int32_t previous;
     int32_t current;
+    bool at_escaped_newline;
+    bool in_tag_parameters;
+    uint8_t block;
+    uint8_t heading_level;
+    bool consumed;
     enum TagType tag_context;
     size_t tag_level;
     bool in_link_location;
@@ -259,18 +281,42 @@ static bool is_attached_modifier_char(int32_t c)
     return look_up_attached_mod(c, &unused);
 }
 
-static void skip(Scanner* s)
+static bool is_attribute_end(int32_t c)
+{
+    return !c || c == ')' || c == '`' || iswspace(c);
+}
+
+static void step(Scanner* s, bool is_skipped)
 {
     s->previous = s->current;
     s->current = s->lexer->lookahead;
-    s->lexer->advance(s->lexer, true);
+    s->at_escaped_newline = false;
+    s->lexer->advance(s->lexer, is_skipped);
+
+    // CR LF is one line ending.
+    if (s->current == '\r' && s->lexer->lookahead == '\n')
+    {
+        s->current = '\n';
+        s->lexer->advance(s->lexer, is_skipped);
+    }
+}
+
+static void skip(Scanner* s)
+{
+    step(s, true);
 }
 
 static void advance(Scanner* s)
 {
-    s->previous = s->current;
-    s->current = s->lexer->lookahead;
-    s->lexer->advance(s->lexer, false);
+    s->consumed = true;
+    step(s, false);
+}
+
+// TSLexer.get_column rereads the line from its start whenever the parser has moved the lexer, which makes a long
+// line quadratic, so the start of a line is derived from the characters already scanned.
+static bool is_at_line_start(const Scanner* s)
+{
+    return !s->current || s->current == '\n' || s->at_escaped_newline;
 }
 
 // used only for matching the "end" keyword in tags
@@ -308,17 +354,15 @@ static bool parse_text(Scanner* s)
         EMIT(s, WORD);
     }
 
-    if (IS_TAG_ON_LINE(s->tag_context) && lexer->lookahead == '.')
-    {
-        advance(s);
-        EMIT(s, TAG_DELIMITER);
-    }
-
     if (is_newline(lexer->lookahead))
         EMIT(s, WORD);
 
     if (is_blank(lexer->lookahead))
     {
+        // Punctuation scanned before this blank is its own word, not part of the space or of " : ".
+        if (s->consumed)
+            EMIT(s, WORD);
+
         do
             advance(s);
         while (is_blank(lexer->lookahead));
@@ -362,14 +406,55 @@ static bool parse_text(Scanner* s)
             break;
         }
 
-        if (is_special || is_attached_modifier_char(lexer->lookahead) ||
-            (IS_TAG_ON_LINE(s->tag_context) && lexer->lookahead == '.'))
+        if (is_special || is_attached_modifier_char(lexer->lookahead))
             break;
 
         advance(s);
     } while (lexer->lookahead && !iswspace(lexer->lookahead) && lexer->lookahead != '\\');
 
     EMIT(s, result);
+}
+
+// A tag line holds a dot-separated name and then whitespace-separated parameters. Markup does not apply to either.
+static bool scan_tag_line(Scanner* s)
+{
+    TSLexer* lexer = s->lexer;
+
+    if (is_blank(lexer->lookahead))
+    {
+        do
+            advance(s);
+        while (is_blank(lexer->lookahead));
+        s->in_tag_parameters = true;
+        EMIT(s, SPACE);
+    }
+
+    if (!s->in_tag_parameters && lexer->lookahead == '.')
+    {
+        advance(s);
+        EMIT(s, TAG_DELIMITER);
+    }
+
+    enum TokenType result = iswupper(lexer->lookahead) ? CAPITALIZED_WORD : WORD;
+
+    do
+    {
+        if (lexer->lookahead == '\\')
+        {
+            advance(s);
+            if (is_newline(lexer->lookahead))
+                break;
+        }
+        advance(s);
+    } while (lexer->lookahead && !iswspace(lexer->lookahead) && (s->in_tag_parameters || lexer->lookahead != '.'));
+
+    EMIT(s, result);
+}
+
+static void begin_tag_line(Scanner* s, enum TagType context)
+{
+    s->tag_context = context;
+    s->in_tag_parameters = false;
 }
 
 static bool check_detached(Scanner* s,
@@ -448,6 +533,10 @@ static bool scan_verbatim_tag(Scanner* s)
     advance(s);
     lexer->mark_end(lexer);
 
+    // A tag name follows its prefix immediately.
+    if (!lexer->lookahead || iswspace(lexer->lookahead))
+        EMIT(s, WORD);
+
     if (match_keyword(s, "end") && (iswspace(lexer->lookahead) || !lexer->lookahead))
     {
         while (is_blank(lexer->lookahead))
@@ -465,7 +554,7 @@ static bool scan_verbatim_tag(Scanner* s)
     if (s->last_token == RANGED_VERBATIM_TAG || s->tag_context == TAG_IN_VERBATIM)
         EMIT(s, WORD);
 
-    s->tag_context = TAG_ON_VERBATIM;
+    begin_tag_line(s, TAG_ON_VERBATIM);
     EMIT(s, RANGED_VERBATIM_TAG);
 }
 
@@ -475,6 +564,10 @@ static bool scan_macro_tag(Scanner* s)
 
     advance(s);
     lexer->mark_end(lexer);
+
+    // A tag name follows its prefix immediately.
+    if (!lexer->lookahead || iswspace(lexer->lookahead))
+        EMIT(s, WORD);
 
     if (match_keyword(s, "end") && (iswspace(lexer->lookahead) || !lexer->lookahead))
     {
@@ -510,7 +603,7 @@ static bool scan_macro_tag(Scanner* s)
     if (s->last_token == MACRO_TAG)
         EMIT(s, WORD);
 
-    s->tag_context = TAG_ON_REGULAR;
+    begin_tag_line(s, TAG_ON_REGULAR);
     ++s->tag_level;
     EMIT(s, MACRO_TAG);
 }
@@ -521,6 +614,10 @@ static bool scan_ranged_tag(Scanner* s)
 
     advance(s);
     lexer->mark_end(lexer);
+
+    // A tag name follows its prefix immediately.
+    if (!lexer->lookahead || iswspace(lexer->lookahead))
+        EMIT(s, WORD);
 
     if (match_keyword(s, "end") && (iswspace(lexer->lookahead) || !lexer->lookahead))
     {
@@ -539,9 +636,95 @@ static bool scan_ranged_tag(Scanner* s)
     if (s->last_token == RANGED_TAG)
         EMIT(s, WORD);
 
-    s->tag_context = TAG_ON_REGULAR;
+    begin_tag_line(s, TAG_ON_REGULAR);
     ++s->tag_level;
     EMIT(s, RANGED_TAG);
+}
+
+// Bounds the search for a closing bracket, which keeps a line of unclosed brackets linear.
+#define CLOSER_SEARCH_LIMIT 1024
+// Brackets nested deeper than this are text. Giving up there bounds the total cost of many unclosed brackets.
+#define MAX_BRACKET_DEPTH 4
+
+// Whether the paragraph goes on to close the bracket just scanned. Without a closer the bracket is text, not a link.
+// The token ends after the opening bracket either way.
+static bool has_closer(Scanner* s, int32_t opener, int32_t closer)
+{
+    unsigned depth = 0;
+    TSLexer* lexer = s->lexer;
+    const Scanner start = *s;
+    bool found = false;
+    bool blank_line = false;
+
+    lexer->mark_end(lexer);
+    s->current = 0;
+
+    for (unsigned i = 0; i < CLOSER_SEARCH_LIMIT && lexer->lookahead; ++i)
+    {
+        if (lexer->lookahead == closer && i > 0 && !iswspace(s->current))
+        {
+            if (depth == 0)
+            {
+                found = true;
+                break;
+            }
+            --depth;
+        }
+        else if (lexer->lookahead == opener && ++depth >= MAX_BRACKET_DEPTH)
+            break;
+        if (lexer->lookahead == '\\')
+            advance(s);
+        else if (lexer->lookahead == '\n' || lexer->lookahead == '\r')
+        {
+            if (blank_line)
+                break;
+            blank_line = true;
+        }
+        else if (!iswspace(lexer->lookahead))
+            blank_line = false;
+        advance(s);
+    }
+
+    *s = start;
+    return found;
+}
+
+// Whether the text after "(" is a detached modifier extension, not a parenthesis that starts the item's text.
+static bool starts_extension(Scanner* s)
+{
+    TSLexer* lexer = s->lexer;
+    const Scanner start = *s;
+    bool result = false;
+
+    lexer->mark_end(lexer);
+    switch (lexer->lookahead)
+    {
+    case '#':
+    case '@':
+    case '<':
+    case '>':
+    case '+':
+        result = true;
+        break;
+    case ' ':
+    case '\t':
+    case '-':
+    case 'x':
+    case '=':
+    case '_':
+    case '!':
+    case '?':
+        advance(s);
+        while (is_blank(lexer->lookahead))
+            advance(s);
+        result = lexer->lookahead == ')' || lexer->lookahead == '|';
+        break;
+    default:
+        break;
+    }
+
+    *s = start;
+    return result;
 }
 
 static bool check_detached_mod_extension(Scanner* s)
@@ -588,6 +771,12 @@ static bool check_detached_mod_extension(Scanner* s)
         case '+':
             tok = TODO_ITEM_RECURRING;
             break;
+        case '<':
+            tok = DUE_DATE;
+            break;
+        case '>':
+            tok = START_DATE;
+            break;
         default:
             advance(s);
             return false;
@@ -602,6 +791,8 @@ static bool check_detached_mod_extension(Scanner* s)
     case TIMESTAMP:
     case PRIORITY:
     case TODO_ITEM_RECURRING:
+    case DUE_DATE:
+    case START_DATE:
         if (lexer->lookahead == ')')
         {
             advance(s);
@@ -616,9 +807,7 @@ static bool check_detached_mod_extension(Scanner* s)
         while (lexer->lookahead && lexer->lookahead != '|' && lexer->lookahead != ')')
             advance(s);
 
-        EMIT(s, (s->last_token == TIMESTAMP || s->last_token == TODO_ITEM_RECURRING)
-                    ? TIMESTAMP_DATA
-                    : PRIORITY_DATA);
+        EMIT(s, s->last_token == PRIORITY ? PRIORITY_DATA : TIMESTAMP_DATA);
 
     case TODO_ITEM_UNDONE:
     case TODO_ITEM_PENDING:
@@ -634,7 +823,7 @@ static bool check_detached_mod_extension(Scanner* s)
             advance(s);
             EMIT(s, DETACHED_MODIFIER_EXTENSION_END);
         }
-        if (lexer->lookahead == '|' && !is_attached_modifier_char(s->current))
+        if (lexer->lookahead == '|')
         {
             advance(s);
             EMIT(s, MODIFIER_EXTENSION_DELIMITER);
@@ -647,7 +836,7 @@ static bool check_detached_mod_extension(Scanner* s)
         if (lexer->lookahead == '(')
         {
             advance(s);
-            EMIT(s, DETACHED_MODIFIER_EXTENSION_BEGIN);
+            EMIT(s, starts_extension(s) ? DETACHED_MODIFIER_EXTENSION_BEGIN : WORD);
         }
         if (lexer->lookahead == ')')
         {
@@ -824,13 +1013,14 @@ static bool check_attached(Scanner* s)
 
     int32_t mod_char = lexer->lookahead;
 
-    s->modifier_run = is_attached_modifier_char(s->current) ? s->modifier_run + 1 : 0;
+    // A link modifier between two modifiers does not break the run.
+    s->modifier_run = is_attached_modifier_char(s->current) || s->current == ':' ? s->modifier_run + 1 : 0;
     if (s->modifier_run >= MAX_MODIFIER_RUN)
     {
         // The parser keeps every reading of each modifier alive, which is cubic over a long run.
         do
             advance(s);
-        while (is_attached_modifier_char(lexer->lookahead));
+        while (is_attached_modifier_char(lexer->lookahead) || lexer->lookahead == ':');
         EMIT(s, WORD);
     }
 
@@ -894,6 +1084,8 @@ static bool scan_punctuation(Scanner* s)
         advance(s);
         if (!iswspace(lexer->lookahead))
         {
+            if (!has_closer(s, '<', '>'))
+                EMIT(s, WORD);
             s->in_link_location = true;
             EMIT(s, INLINE_LINK_TARGET_OPEN);
         }
@@ -911,13 +1103,13 @@ static bool scan_punctuation(Scanner* s)
 
     case '(':
         advance(s);
-        if (!iswspace(lexer->lookahead) && s->last_token != NONE &&
+        if (!iswspace(lexer->lookahead) && lexer->lookahead != ')' && s->last_token != NONE &&
             ((s->last_token >= BOLD_OPEN && s->last_token <= INLINE_MACRO_CLOSE &&
               (s->last_token % 2) == (BOLD_CLOSE % 2)) ||
              s->last_token == LINK_DESCRIPTION_END || s->last_token == LINK_LOCATION_END ||
              s->last_token == INLINE_LINK_TARGET_CLOSE))
         {
-            EMIT(s, ATTACHED_MODIFIER_BEGIN);
+            EMIT(s, has_closer(s, '(', ')') ? ATTACHED_MODIFIER_BEGIN : WORD);
         }
         EMIT(s, WORD);
 
@@ -930,7 +1122,7 @@ static bool scan_punctuation(Scanner* s)
     case '[':
         advance(s);
         if (!iswspace(lexer->lookahead))
-            EMIT(s, LINK_DESCRIPTION_BEGIN);
+            EMIT(s, has_closer(s, '[', ']') ? LINK_DESCRIPTION_BEGIN : WORD);
         break;
 
     case ']':
@@ -946,6 +1138,8 @@ static bool scan_punctuation(Scanner* s)
             EMIT(s, WORD);
         if (!iswspace(lexer->lookahead))
         {
+            if (!has_closer(s, '{', '}'))
+                EMIT(s, WORD);
             s->in_link_location = true;
             EMIT(s, LINK_LOCATION_BEGIN);
         }
@@ -953,8 +1147,6 @@ static bool scan_punctuation(Scanner* s)
 
     case '}':
         advance(s);
-        if (is_newline(s->previous))
-            EMIT(s, NONE);
         if (!iswspace(s->previous))
         {
             s->in_link_location = false;
@@ -989,10 +1181,102 @@ static bool scan_newline(Scanner* s)
     {
         advance(s);
         lexer->result_symbol = s->last_token = PARAGRAPH_BREAK;
+        s->block = NO_BLOCK;
         reset_active_modifiers(s);
     }
 
     return true;
+}
+
+// The kind of block a line starting with `c` belongs to, where `is_modifier` says that a blank follows the run.
+static enum Block block_of(int32_t c, bool is_modifier)
+{
+    if (!is_modifier)
+        return PARAGRAPH;
+
+    switch (c)
+    {
+    case '-':
+    case '~':
+        return LIST;
+    case '>':
+        return QUOTE;
+    default:
+        return NO_BLOCK;
+    }
+}
+
+// Whether no element follows that a carryover tag could apply to: only further carryover tags before the end of the
+// document, a delimiting line, the end of a range or an infirm tag. A weak carryover applies to the very next
+// element, so a blank line also leaves it dangling.
+static bool is_dangling_carryover(Scanner* s, bool is_weak)
+{
+    TSLexer* lexer = s->lexer;
+    const Scanner start = *s;
+    bool result = false;
+    unsigned scanned = 0;
+
+    lexer->mark_end(lexer);
+    while (scanned < CLOSER_SEARCH_LIMIT)
+    {
+        // Skip the rest of the current line and any blank lines.
+        while (lexer->lookahead && !is_newline(lexer->lookahead) && scanned++ < CLOSER_SEARCH_LIMIT)
+            advance(s);
+        unsigned newlines = 0;
+        while (lexer->lookahead && iswspace(lexer->lookahead) && scanned++ < CLOSER_SEARCH_LIMIT)
+        {
+            newlines += lexer->lookahead == '\n' || lexer->lookahead == '\r';
+            advance(s);
+        }
+
+        int32_t first = lexer->lookahead;
+        if (!first || (is_weak && newlines > 1))
+        {
+            result = true;
+            break;
+        }
+
+        advance(s);
+        int32_t second = lexer->lookahead;
+
+        if ((first == '#' || first == '+') && second && second != first && !iswspace(second))
+        {
+            continue;
+        }
+
+        unsigned count = 1;
+        while (lexer->lookahead == first)
+        {
+            advance(s);
+            ++count;
+        }
+
+        bool is_range_tag = first == '|' || first == '=' || first == '@';
+        // A heading takes no carryover from the content of a heading it closes.
+        if (first == '*' && count <= s->heading_level && is_blank(lexer->lookahead))
+            result = true;
+        else if (first == '.')
+            result = count == 1;
+        else if (is_range_tag && count == 1 && lexer->lookahead == 'e' && match_keyword(s, "end"))
+            result = !lexer->lookahead || iswspace(lexer->lookahead);
+        else if (first == '=' && count > 1)
+            result = is_newline(lexer->lookahead);
+        else
+        {
+            bool is_delimiter = is_newline(lexer->lookahead) &&
+                                (((first == '-' || first == '_') && count > 2) ||
+                                 ((first == '$' || first == '^' || first == ':') && count == 2));
+            bool is_other_block =
+                is_weak && s->block != NO_BLOCK &&
+                (is_range_tag || block_of(first, is_detached_modifier_char(first) && is_blank(lexer->lookahead)) !=
+                                     (enum Block)s->block);
+            result = is_delimiter || is_other_block;
+        }
+        break;
+    }
+
+    *s = start;
+    return result;
 }
 
 static bool scan_line_start(Scanner* s)
@@ -1019,21 +1303,32 @@ static bool scan_line_start(Scanner* s)
         advance(s);
         if (!lexer->lookahead || iswspace(lexer->lookahead))
             EMIT(s, is_newline(lexer->lookahead) ? INDENT_SEGMENT : WORD);
-        EMIT(s, STRONG_CARRYOVER);
+        begin_tag_line(s, TAG_ON_REGULAR);
+        EMIT(s, is_dangling_carryover(s, false) ? DANGLING_STRONG_CARRYOVER : STRONG_CARRYOVER);
     }
 
     if (lexer->lookahead == '+')
     {
         advance(s);
+        if (!lexer->lookahead || iswspace(lexer->lookahead))
+            EMIT(s, WORD);
         if (lexer->lookahead != '+')
-            EMIT(s, WEAK_CARRYOVER);
+        {
+            begin_tag_line(s, TAG_ON_REGULAR);
+            EMIT(s, is_dangling_carryover(s, true) ? DANGLING_WEAK_CARRYOVER : WEAK_CARRYOVER);
+        }
     }
 
     if (lexer->lookahead == '.')
     {
         advance(s);
+        if (!lexer->lookahead || iswspace(lexer->lookahead))
+            EMIT(s, WORD);
         if (lexer->lookahead != '.')
+        {
+            begin_tag_line(s, TAG_ON_REGULAR);
             EMIT(s, INFIRM_TAG);
+        }
     }
 
     {
@@ -1133,20 +1428,64 @@ static bool scanner_scan(Scanner* s, const bool* valid_symbols)
     if (lexer->eof(lexer) || !lexer->lookahead)
     {
         reset_active_modifiers(s);
+        // A tag on the last line needs no newline.
+        if (IS_TAG_ON_LINE(s->tag_context))
+        {
+            s->tag_context = (enum TagType)(s->tag_context + 1);
+            EMIT(s, LINE_BREAK);
+        }
         return false;
     }
 
     if (s->last_token == TRAILING_MODIFIER)
     {
         advance(s);
+        s->consumed = false;
         return parse_text(s);
     }
 
     if (is_newline(lexer->lookahead))
         return scan_newline(s);
 
-    if (lexer->get_column(lexer) == 0 && scan_line_start(s))
-        return true;
+    if (IS_TAG_ON_LINE(s->tag_context))
+        return scan_tag_line(s);
+
+    if (is_at_line_start(s))
+    {
+        bool emitted = scan_line_start(s);
+        enum TokenType token = emitted ? (enum TokenType)lexer->result_symbol : NONE;
+
+        if (token >= QUOTE1 && token <= QUOTE6)
+            s->block = QUOTE;
+        else if (token >= UNORDERED_LIST1 && token <= ORDERED_LIST6)
+            s->block = LIST;
+        else if (token >= HEADING1 && token <= HEADING6)
+        {
+            s->block = NO_BLOCK;
+            s->heading_level = (uint8_t)(token - HEADING1 + 1);
+        }
+        else if (token == STRONG_PARAGRAPH_DELIMITER)
+        {
+            s->block = NO_BLOCK;
+            s->heading_level = 0;
+        }
+        else if (token == HORIZONTAL_LINE || (token >= MACRO_TAG && token <= INFIRM_TAG))
+            s->block = NO_BLOCK;
+        else if (token == WEAK_PARAGRAPH_DELIMITER)
+        {
+            s->block = CLOSED;
+            if (s->heading_level)
+                --s->heading_level;
+        }
+        else if (token == MULTI_DEFINITION_SUFFIX || token == MULTI_FOOTNOTE_SUFFIX || token == MULTI_TABLE_CELL_SUFFIX)
+            s->block = CLOSED;
+        // A carryover belongs to what follows it.
+        else if (!(token >= WEAK_CARRYOVER && token <= STRONG_CARRYOVER) &&
+                 !(token >= DANGLING_STRONG_CARRYOVER && token <= DANGLING_WEAK_CARRYOVER))
+            s->block = PARAGRAPH;
+        if (emitted)
+            return true;
+    }
 
     if (lexer->lookahead == '~')
     {
@@ -1162,13 +1501,25 @@ static bool scanner_scan(Scanner* s, const bool* valid_symbols)
             }
             EMIT(s, TRAILING_MODIFIER);
         }
+        s->consumed = false;
         return parse_text(s);
     }
 
     if (lexer->lookahead == '\\')
     {
         advance(s);
+        // The grammar lexes the escaped character, so an escaped newline is recorded here.
+        s->at_escaped_newline = lexer->lookahead == '\n';
         EMIT(s, ESCAPE_SEQUENCE);
+    }
+
+    // An attribute is free text, such as (lang:org).
+    if (s->last_token == ATTACHED_MODIFIER_BEGIN && !is_attribute_end(lexer->lookahead))
+    {
+        do
+            advance(s);
+        while (!is_attribute_end(lexer->lookahead));
+        EMIT(s, WORD);
     }
 
     if (check_detached_mod_extension(s))
@@ -1207,11 +1558,13 @@ bool tree_sitter_norg_external_scanner_scan(void* payload,
 {
     Scanner* s = (Scanner*)payload;
     s->lexer = lexer;
+    s->consumed = false;
     return scanner_scan(s, valid_symbols);
 }
 
-// last_token, tag_level (2 bytes), tag_context, in_link_location, modifier_run, current, previous, modifiers
-#define STATE_SIZE (6 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
+// last_token, tag_level (2 bytes), tag_context, in_link_location, modifier_run, at_escaped_newline, in_tag_parameters,
+// block, heading_level, current, previous, modifiers
+#define STATE_SIZE (10 + 2 * sizeof(int32_t) + MODIFIER_COUNT)
 _Static_assert(STATE_SIZE <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE, "scanner state too large");
 
 unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer)
@@ -1225,11 +1578,15 @@ unsigned tree_sitter_norg_external_scanner_serialize(void* payload, char* buffer
     buffer[3] = (char)s->tag_context;
     buffer[4] = (char)s->in_link_location;
     buffer[5] = (char)s->modifier_run;
-    memcpy(buffer + 6, &s->current, sizeof(int32_t));
-    memcpy(buffer + 6 + sizeof(int32_t), &s->previous, sizeof(int32_t));
+    buffer[6] = (char)s->at_escaped_newline;
+    buffer[7] = (char)s->in_tag_parameters;
+    buffer[8] = (char)s->block;
+    buffer[9] = (char)s->heading_level;
+    memcpy(buffer + 10, &s->current, sizeof(int32_t));
+    memcpy(buffer + 10 + sizeof(int32_t), &s->previous, sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        buffer[6 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
+        buffer[10 + 2 * sizeof(int32_t) + i] = s->active_modifiers[i];
 
     return STATE_SIZE;
 }
@@ -1246,6 +1603,10 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
     s->in_link_location = false;
     s->current = 0;
     s->previous = 0;
+    s->at_escaped_newline = false;
+    s->in_tag_parameters = false;
+    s->block = NO_BLOCK;
+    s->heading_level = 0;
     s->parsed_chars = 0;
     s->modifier_run = 0;
     reset_active_modifiers(s);
@@ -1258,9 +1619,13 @@ void tree_sitter_norg_external_scanner_deserialize(void* payload,
     s->tag_context = (enum TagType)buffer[3];
     s->in_link_location = (bool)buffer[4];
     s->modifier_run = (uint8_t)buffer[5];
-    memcpy(&s->current, buffer + 6, sizeof(int32_t));
-    memcpy(&s->previous, buffer + 6 + sizeof(int32_t), sizeof(int32_t));
+    s->at_escaped_newline = (bool)buffer[6];
+    s->in_tag_parameters = (bool)buffer[7];
+    s->block = (uint8_t)buffer[8];
+    s->heading_level = (uint8_t)buffer[9];
+    memcpy(&s->current, buffer + 10, sizeof(int32_t));
+    memcpy(&s->previous, buffer + 10 + sizeof(int32_t), sizeof(int32_t));
 
     for (int i = 0; i < MODIFIER_COUNT; ++i)
-        s->active_modifiers[i] = buffer[6 + 2 * sizeof(int32_t) + i];
+        s->active_modifiers[i] = buffer[10 + 2 * sizeof(int32_t) + i];
 }

@@ -365,6 +365,9 @@ Infirm tag with dot separated name
 (document
   (infirm_tag
     (tag_name
+      (word)
+      (word)
+      (word)
       (word))))
 
 ================================================================================
@@ -377,6 +380,9 @@ Infirm tag with dot separated name and parameters
 (document
   (infirm_tag
     (tag_name
+      (word)
+      (word)
+      (word)
       (word))
     (tag_parameters
       (tag_param)

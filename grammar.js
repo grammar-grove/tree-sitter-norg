@@ -2,6 +2,7 @@ module.exports = grammar({
   name: "norg",
 
   inline: ($) => [
+    $._modifier_extension,
     $.attached_modifier,
     $.heading,
     $.nestable_detached_modifier,
@@ -93,6 +94,8 @@ module.exports = grammar({
     $.todo_item_urgent,
     $.todo_item_uncertain,
     $._todo_item_recurring,
+    $._due_date,
+    $._start_date,
 
     $.heading1_prefix,
     $.heading2_prefix,
@@ -223,6 +226,9 @@ module.exports = grammar({
 
     $.slide_begin,
     $.indent_segment_begin,
+
+    $.dangling_strong_carryover_prefix,
+    $.dangling_weak_carryover_prefix,
   ],
 
   rules: {
@@ -241,6 +247,8 @@ module.exports = grammar({
               $.tag,
               $.horizontal_line,
               $.strong_paragraph_delimiter,
+              $.weak_paragraph_delimiter,
+              $._dangling_carryover,
             ),
           ),
 
@@ -577,38 +585,31 @@ module.exports = grammar({
 
     todo_item_recurring: ($) => seq($._todo_item_recurring, optional(field("recurrence", $.timestamp_data))),
 
+    due_date: ($) => seq($._due_date, optional(field("timestamp", $.timestamp_data))),
+
+    start_date: ($) => seq($._start_date, optional(field("timestamp", $.timestamp_data))),
+
+    _modifier_extension: ($) =>
+      choice(
+        $.priority,
+        $.timestamp,
+        $.due_date,
+        $.start_date,
+        $.todo_item_undone,
+        $.todo_item_pending,
+        $.todo_item_done,
+        $.todo_item_on_hold,
+        $.todo_item_cancelled,
+        $.todo_item_urgent,
+        $.todo_item_uncertain,
+        $.todo_item_recurring,
+      ),
+
     detached_modifier_extension: ($) =>
       seq(
         alias($.detached_modifier_extension_begin, "_begin"),
-        choice(
-          $.priority,
-          $.timestamp,
-          $.todo_item_undone,
-          $.todo_item_pending,
-          $.todo_item_done,
-          $.todo_item_on_hold,
-          $.todo_item_cancelled,
-          $.todo_item_urgent,
-          $.todo_item_uncertain,
-          $.todo_item_recurring,
-        ),
-        repeat(
-          seq(
-            alias($.mod_extension_delimiter, "_delimiter"),
-            choice(
-              $.priority,
-              $.timestamp,
-              $.todo_item_undone,
-              $.todo_item_pending,
-              $.todo_item_done,
-              $.todo_item_on_hold,
-              $.todo_item_cancelled,
-              $.todo_item_urgent,
-              $.todo_item_uncertain,
-              $.todo_item_recurring,
-            ),
-          ),
-        ),
+        $._modifier_extension,
+        repeat(seq(alias($.mod_extension_delimiter, "_delimiter"), $._modifier_extension)),
         alias($.detached_modifier_extension_end, "_end"),
       ),
 
@@ -633,33 +634,13 @@ module.exports = grammar({
     footnote_list: ($) =>
       prec.right(seq(optional($.strong_carryover_set), repeat1(choice($.single_footnote, $.multi_footnote)))),
 
-    macro_tag_content: ($) =>
-      prec.right(
-        0,
-        repeat1(
-          choice(
-            choice($.paragraph, alias($.paragraph_break, "_paragraph_break")),
-
-            field("nested_tag", $.ranged_tag),
-          ),
-        ),
-      ),
+    macro_tag_content: ($) => gen_ranged_tag_content($),
 
     macro_tag_end: ($) => gen_ranged_tag_end($, "macro"),
 
     macro_tag: ($) => gen_ranged_tag($, "macro_tag"),
 
-    ranged_tag_content: ($) =>
-      prec.right(
-        0,
-        repeat1(
-          choice(
-            choice($.paragraph, alias($.paragraph_break, "_paragraph_break")),
-
-            field("nested_tag", $.ranged_tag),
-          ),
-        ),
-      ),
+    ranged_tag_content: ($) => gen_ranged_tag_content($),
 
     ranged_tag_end: ($) => gen_ranged_tag_end($, "ranged"),
 
@@ -684,6 +665,17 @@ module.exports = grammar({
     strong_carryover: ($) => gen_single_tag($, "strong_carryover"),
 
     infirm_tag: ($) => gen_single_tag($, "infirm_tag"),
+
+    // A carryover tag with no element to apply to.
+    _dangling_carryover: ($) =>
+      choice(
+        alias($._dangling_strong_carryover, $.strong_carryover),
+        alias($._dangling_weak_carryover, $.weak_carryover),
+      ),
+
+    _dangling_strong_carryover: ($) => gen_single_tag($, "dangling_strong_carryover"),
+
+    _dangling_weak_carryover: ($) => gen_single_tag($, "dangling_weak_carryover"),
 
     tag_name: ($) =>
       seq(
@@ -716,13 +708,12 @@ module.exports = grammar({
     tag: ($) => choice($.infirm_tag, $.macro_tag, $.ranged_tag, $.ranged_verbatim_tag),
 
     slide: ($) =>
-      seq(
-        alias($.slide_begin, "_slide"),
-        choice(
-          $.tag,
-          $.rangeable_detached_modifier,
-          // TODO: Add nestable detached modifiers
-          // Currently they cause the parser to become absolutely massive.
+      prec.right(
+        seq(
+          alias($.slide_begin, "_slide"),
+          // Nestable detached modifiers would exceed the parser generator's action limit, so a slide that holds them
+          // is empty and they follow it.
+          optional(choice($.tag, $.rangeable_detached_modifier, $.paragraph)),
         ),
       ),
 
@@ -797,6 +788,31 @@ function gen_ranged_tag($, kind) {
   );
 }
 
+// Ranged and macro tags hold any Norg markup.
+function gen_ranged_tag_content($) {
+  return prec.right(
+    0,
+    repeat1(
+      choice(
+        $.paragraph,
+        alias($.paragraph_break, "_paragraph_break"),
+        field("nested_tag", $.ranged_tag),
+        $.macro_tag,
+        $.ranged_verbatim_tag,
+        $.infirm_tag,
+        $.heading,
+        $.nestable_detached_modifier,
+        $.rangeable_detached_modifier,
+        $.table,
+        $.horizontal_line,
+        $.strong_paragraph_delimiter,
+        $.weak_paragraph_delimiter,
+        $._dangling_carryover,
+      ),
+    ),
+  );
+}
+
 function gen_ranged_tag_end($, kind) {
   return seq(
     alias($[kind + "_tag_end_prefix"], "_prefix"),
@@ -854,6 +870,7 @@ function gen_heading($, level) {
               $.table,
               $.tag,
               $.horizontal_line,
+              $._dangling_carryover,
 
               ...lower_level_heading,
             ),
@@ -974,6 +991,7 @@ function gen_multi_rangeable_detached_modifier($, kind, include_strong) {
           $.paragraph,
           prec(1, alias($.line_break, "_line_break")),
           alias($.paragraph_break, "_paragraph_break"),
+          $.nestable_detached_modifier,
           $.rangeable_detached_modifier,
           $.table,
           $.tag,

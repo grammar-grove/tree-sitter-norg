@@ -167,3 +167,457 @@ A long run of modifier characters is text
         (bold
           (italic)
           (bold))))))
+
+================================================================================
+Tag parameters may hold punctuation
+================================================================================
+
+|details Click *here*: now!
+text
+|end
+@image png /tmp/a_b.png
+x
+@end
+
+--------------------------------------------------------------------------------
+
+(document
+  (ranged_tag
+    (tag_name
+      (word))
+    (tag_parameters
+      (tag_param)
+      (tag_param)
+      (tag_param))
+    (ranged_tag_content
+      (paragraph
+        (paragraph_segment)))
+    (ranged_tag_end))
+  (ranged_verbatim_tag
+    (tag_name
+      (word))
+    (tag_parameters
+      (tag_param)
+      (tag_param))
+    (ranged_verbatim_tag_content
+      (paragraph_segment))
+    (ranged_verbatim_tag_end)))
+
+================================================================================
+Weak delimiter outside a heading
+================================================================================
+
+- a
+---
+b
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (paragraph
+        (paragraph_segment))))
+  (weak_paragraph_delimiter)
+  (paragraph
+    (paragraph_segment)))
+
+================================================================================
+Markup inside a ranged tag
+================================================================================
+
+|example
+* Head
+- a
+> q
+$ Term
+b
+@code
+x
+@end
+=m p
+body
+=end
+|end
+
+--------------------------------------------------------------------------------
+
+(document
+  (ranged_tag
+    (tag_name
+      (word))
+    (ranged_tag_content
+      (heading1
+        (heading1_prefix)
+        (paragraph_segment)
+        (generic_list
+          (unordered_list1
+            (unordered_list1_prefix)
+            (paragraph
+              (paragraph_segment))))
+        (quote
+          (quote1
+            (quote1_prefix)
+            (paragraph
+              (paragraph_segment))))
+        (definition_list
+          (single_definition
+            (single_definition_prefix)
+            (paragraph_segment)
+            (paragraph
+              (paragraph_segment))))
+        (ranged_verbatim_tag
+          (tag_name
+            (word))
+          (ranged_verbatim_tag_content
+            (paragraph_segment))
+          (ranged_verbatim_tag_end))
+        (paragraph)
+        (macro_tag
+          (tag_name
+            (word))
+          (tag_parameters
+            (tag_param))
+          (macro_tag_content
+            (paragraph
+              (paragraph_segment)))
+          (macro_tag_end))
+        (paragraph)))
+    (ranged_tag_end)))
+
+================================================================================
+Lists and quotes inside a multi table cell
+================================================================================
+
+:: a
+- x
+> y
+::
+
+--------------------------------------------------------------------------------
+
+(document
+  (table
+    (multi_table_cell
+      (multi_table_cell_prefix)
+      (paragraph_segment)
+      (generic_list
+        (unordered_list1
+          (unordered_list1_prefix)
+          (paragraph
+            (paragraph_segment))))
+      (quote
+        (quote1
+          (quote1_prefix)
+          (paragraph
+            (paragraph_segment))))
+      (multi_table_cell_suffix))))
+
+================================================================================
+Attribute holding punctuation
+================================================================================
+
+`x`(lang:python) *b*(c++)
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment
+      (verbatim
+        (attribute
+          (word)))
+      (bold
+        (attribute
+          (word))))))
+
+================================================================================
+Unclosed brackets are text
+================================================================================
+
+a <- b, see [x and {y or *a*(b
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment
+      (bold))))
+
+================================================================================
+Punctuation before a table cell separator
+================================================================================
+
+: > : Name
+: _ : `*`
+: ) : x
+
+--------------------------------------------------------------------------------
+
+(document
+  (table
+    (single_table_cell
+      (single_table_cell_prefix)
+      (paragraph_segment)
+      (paragraph
+        (paragraph_segment)))
+    (single_table_cell
+      (single_table_cell_prefix)
+      (paragraph_segment)
+      (paragraph
+        (paragraph_segment
+          (verbatim))))
+    (single_table_cell
+      (single_table_cell_prefix)
+      (paragraph_segment)
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Line starts that are not tags
+================================================================================
+
+| a
+
+= b
+
+@ c
+
+. d
+
++ e
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment))
+  (paragraph
+    (paragraph_segment))
+  (paragraph
+    (paragraph_segment))
+  (paragraph
+    (paragraph_segment))
+  (paragraph
+    (paragraph_segment)))
+
+================================================================================
+Parenthesis starting a list item
+================================================================================
+
+- (see) x
+- (x) done
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (paragraph
+        (paragraph_segment)))
+    (unordered_list1
+      (unordered_list1_prefix)
+      (detached_modifier_extension
+        (todo_item_done))
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Due and start date extensions
+================================================================================
+
+- (< Tue 5th) a
+- (> Wed|x) b
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (detached_modifier_extension
+        (due_date
+          (timestamp_data)))
+      (paragraph
+        (paragraph_segment)))
+    (unordered_list1
+      (unordered_list1_prefix)
+      (detached_modifier_extension
+        (start_date
+          (timestamp_data))
+        (todo_item_done))
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Extension delimiter after a todo state
+================================================================================
+
+- (-|# A) a
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (detached_modifier_extension
+        (todo_item_pending)
+        (priority
+          (priority_data)))
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Slide holding a paragraph
+================================================================================
+
+- :
+text
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (slide
+        (paragraph
+          (paragraph_segment))))))
+
+================================================================================
+Slide followed by a list
+================================================================================
+
+- :
+- a
+
+--------------------------------------------------------------------------------
+
+(document
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (slide))
+    (unordered_list1
+      (unordered_list1_prefix)
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Carryover tags with nothing to apply to
+================================================================================
+
+text
+
+#a
++b c
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment))
+  (strong_carryover
+    (tag_name
+      (word)))
+  (weak_carryover
+    (tag_name
+      (word))
+    (tag_parameters
+      (tag_param))))
+
+================================================================================
+Carryover tag before a heading that ends a heading
+================================================================================
+
+* One
+text
+
+#a
+* Two
+
+--------------------------------------------------------------------------------
+
+(document
+  (heading1
+    (heading1_prefix)
+    (paragraph_segment)
+    (paragraph
+      (paragraph_segment))
+    (strong_carryover
+      (tag_name
+        (word))))
+  (heading1
+    (heading1_prefix)
+    (paragraph_segment)))
+
+================================================================================
+Weak carryover between blocks
+================================================================================
+
+> q
++b
+text
++c
+- x
+
+--------------------------------------------------------------------------------
+
+(document
+  (quote
+    (quote1
+      (quote1_prefix)
+      (paragraph
+        (paragraph_segment))))
+  (weak_carryover
+    (tag_name
+      (word)))
+  (paragraph
+    (paragraph_segment))
+  (weak_carryover
+    (tag_name
+      (word)))
+  (generic_list
+    (unordered_list1
+      (unordered_list1_prefix)
+      (paragraph
+        (paragraph_segment)))))
+
+================================================================================
+Carryover tag before a delimiter
+================================================================================
+
+#a
+___
+
+--------------------------------------------------------------------------------
+
+(document
+  (strong_carryover
+    (tag_name
+      (word)))
+  (horizontal_line))
+
+================================================================================
+Brackets nested in a link description
+================================================================================
+
+[a [b] c]{x}
+
+--------------------------------------------------------------------------------
+
+(document
+  (paragraph
+    (paragraph_segment
+      (anchor_definition
+        (link_description
+          (paragraph
+            (anchor_declaration
+              (link_description
+                (paragraph)))))
+        (link_location
+          (link_target_url)
+          (paragraph))))))
