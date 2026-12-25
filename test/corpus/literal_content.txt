@@ -1,0 +1,26 @@
+==================
+A verbatim pipe
+==================
+
+`|`, `/`
+
+---
+
+(document
+  (paragraph
+    (paragraph_segment
+      (verbatim)
+      (verbatim))))
+
+==================
+A colon between blanks inside verbatim is content
+==================
+
+x `class B : private A` y
+
+---
+
+(document
+  (paragraph
+    (paragraph_segment
+      (verbatim))))

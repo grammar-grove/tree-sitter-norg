@@ -349,6 +349,54 @@ static bool can_open_modifier(const Scanner* s)
            !s->active_modifiers[MODIFIER_INDEX(INLINE_MACRO_OPEN)];
 }
 
+// Bounds every search for a closer, which keeps a line of unclosed openers linear.
+#define CLOSER_SEARCH_LIMIT 1024
+
+// Whether `first` followed by `second` comes up again before the paragraph ends, `first` not after a blank. With no
+// `second`, `first` alone is looked for.
+static bool finds_later(Scanner* s, int32_t first, int32_t second)
+{
+    TSLexer* lexer = s->lexer;
+    const Scanner start = *s;
+    bool found = false;
+    bool blank_line = false;
+    int32_t last = 0;
+
+    for (unsigned i = 0; i < CLOSER_SEARCH_LIMIT && lexer->lookahead && !found; ++i)
+    {
+        int32_t c = lexer->lookahead;
+        if (is_newline(c))
+        {
+            if (blank_line)
+                break;
+            blank_line = true;
+        }
+        else if (!iswspace(c))
+            blank_line = false;
+        advance(s);
+        if (c == first)
+            found = second ? lexer->lookahead == second : last && !iswspace(last);
+        else if (c == '\\' && lexer->lookahead)
+            advance(s);
+        last = c;
+    }
+
+    *s = start;
+    return found;
+}
+
+// The closing character of the verbatim-like modifier that is open, or 0. Nothing inside one is markup.
+static int32_t open_literal(const Scanner* s)
+{
+    if (s->active_modifiers[MODIFIER_INDEX(VERBATIM_OPEN)])
+        return '`';
+    if (s->active_modifiers[MODIFIER_INDEX(INLINE_MATH_OPEN)])
+        return '$';
+    if (s->active_modifiers[MODIFIER_INDEX(INLINE_MACRO_OPEN)])
+        return '&';
+    return 0;
+}
+
 static bool parse_text(Scanner* s)
 {
     TSLexer* lexer = s->lexer;
@@ -379,6 +427,10 @@ static bool parse_text(Scanner* s)
             if (is_blank(lexer->lookahead))
             {
                 advance(s);
+                // " : " is content inside a verbatim that goes on to be closed.
+                lexer->mark_end(lexer);
+                if (open_literal(s) && finds_later(s, open_literal(s), 0))
+                    EMIT(s, WORD);
                 EMIT(s, INTERSECTING_MODIFIER);
             }
             EMIT(s, WORD);
@@ -647,8 +699,6 @@ static bool scan_ranged_tag(Scanner* s)
     EMIT(s, RANGED_TAG);
 }
 
-// Bounds the search for a closing bracket, which keeps a line of unclosed brackets linear.
-#define CLOSER_SEARCH_LIMIT 1024
 // Brackets nested deeper than this are text. Giving up there bounds the total cost of many unclosed brackets.
 #define MAX_BRACKET_DEPTH 4
 
@@ -994,6 +1044,17 @@ static bool check_attached(Scanner* s)
             if (s->last_token != VERBATIM_OPEN && s->last_token != INLINE_MACRO_OPEN &&
                 s->last_token != INLINE_MATH_OPEN && !can_open_modifier(s))
                 return false;
+            // `|` between a literal's two characters, as in a verbatim pipe, opens the free form only when the
+            // free form is closed; otherwise it is the content.
+            int32_t literal = s->last_token == VERBATIM_OPEN ? '`' :
+                              s->last_token == INLINE_MATH_OPEN ? '$' :
+                              s->last_token == INLINE_MACRO_OPEN ? '&' : 0;
+            if (literal && lexer->lookahead == literal)
+            {
+                lexer->mark_end(lexer);
+                if (!finds_later(s, '|', literal))
+                    EMIT(s, WORD);
+            }
             EMIT(s, FREE_FORM_MODIFIER_OPEN);
         }
 
