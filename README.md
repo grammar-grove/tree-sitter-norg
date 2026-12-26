@@ -15,7 +15,7 @@ merged in by hand; the [polyrepo](https://github.com/grammar-grove/polyrepo) rec
 - A slide (`- :`) holds a tag, definition, footnote or paragraph. Lists and quotes after it are its siblings, not its
   children: nesting them takes more parse actions than the parser generator allows (65535).
 - Whether a bracket opens a link or attribute is decided by looking for its closer within 1024 characters of the same
-  paragraph. A longer one, or brackets nested four deep, parse as text.
+  paragraph. A longer one, or the outermost of brackets nested five deep, parses as text.
 - Attached modifiers after the 500th opening one in a paragraph parse as text, which keeps parse time linear.
 - Invalid Norg is reported as an error: an unclosed ranged, verbatim or macro tag, a malformed file location and a
   strong carryover tag written after a weak one.
